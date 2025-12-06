@@ -1,65 +1,79 @@
 import fs from "fs/promises";
 import path from "path";
 import axios from "axios";
-import { IMAGE_BASE_DIR } from "./config.js";
-import { ensureDir } from "./convertToJekyll.js";
+import { IMAGES_DIR } from "./config.js";
 
-const IMAGE_REGEX = /!\[[^\]]*?\]\((.*?)\)/g;
+const MARKDOWN_IMAGE_REGEX = /!\[[^\]]*?\]\((.*?)\)/g;
+const HTML_IMAGE_REGEX = /<img[^>]+src=["']([^"']+)["'][^>]*>/gi;
 
-function pickExtension(urlPath, contentType) {
-  const extFromUrl = path.extname(urlPath || "").replace(/^\./, "");
+const ensureDir = async (dirPath) => {
+  await fs.mkdir(dirPath, { recursive: true });
+};
+
+const pickExtension = (urlPath, contentType) => {
+  const extFromUrl = path
+    .extname((urlPath || "").split("?")[0])
+    .replace(/\./, "");
   if (extFromUrl) return extFromUrl;
   if (!contentType) return "jpg";
-  if (contentType.includes("png")) return "png";
-  if (contentType.includes("gif")) return "gif";
-  if (contentType.includes("webp")) return "webp";
-  if (contentType.includes("svg")) return "svg";
-  if (contentType.includes("jpeg")) return "jpg";
+  const lowered = contentType.toLowerCase();
+  if (lowered.includes("png")) return "png";
+  if (lowered.includes("gif")) return "gif";
+  if (lowered.includes("webp")) return "webp";
+  if (lowered.includes("svg")) return "svg";
+  if (lowered.includes("jpeg")) return "jpg";
   return "jpg";
-}
+};
 
-// Download remote images referenced in Markdown and rewrite URLs to local paths.
-export async function downloadAndReplaceImages(markdown, slug) {
-  if (!markdown) return markdown;
+const collectImageUrls = (content) => {
+  const urls = new Set();
+  for (const match of content.matchAll(MARKDOWN_IMAGE_REGEX)) {
+    if (match[1]) urls.add(match[1]);
+  }
+  for (const match of content.matchAll(HTML_IMAGE_REGEX)) {
+    if (match[1]) urls.add(match[1]);
+  }
+  return Array.from(urls).filter((u) => /^https?:\/\//i.test(u));
+};
 
-  const matches = [...markdown.matchAll(IMAGE_REGEX)];
-  if (!matches.length) return markdown;
+export async function downloadImages({ markdown, slug }) {
+  if (!markdown || !slug) {
+    return { processedMarkdown: markdown || "", localImages: [] };
+  }
 
-  const outputDir = path.join(process.cwd(), IMAGE_BASE_DIR);
-  await ensureDir(outputDir);
+  const urls = collectImageUrls(markdown);
+  if (!urls.length) {
+    return { processedMarkdown: markdown, localImages: [] };
+  }
+
+  const targetDir = path.join(IMAGES_DIR, slug);
+  await ensureDir(targetDir);
 
   let updated = markdown;
   let counter = 1;
+  const localImages = [];
 
-  for (const match of matches) {
-    const fullMatch = match[0];
-    const url = match[1];
-
-    if (!/^https?:\/\//i.test(url)) {
-      continue; // skip local or relative images
-    }
-
+  for (const url of urls) {
     try {
-      const parsed = new URL(url);
-      const filename = `${slug}-${counter}.${pickExtension(
-        parsed.pathname,
-        null
-      )}`;
-      const filePath = path.join(outputDir, filename);
-
       const response = await axios.get(url, { responseType: "arraybuffer" });
+      const parsed = new URL(url);
       const ext = pickExtension(
         parsed.pathname,
         response.headers["content-type"]
       );
-      const finalName = ext ? `${slug}-${counter}.${ext}` : filename;
-      const finalPath = path.join(outputDir, finalName);
+      const filename = `${slug}-${counter}.${ext}`;
+      const filePath = path.join(targetDir, filename);
 
-      await fs.writeFile(finalPath, Buffer.from(response.data));
+      await fs.writeFile(filePath, Buffer.from(response.data));
 
-      const localUrl = `/${IMAGE_BASE_DIR}/${finalName}`.replace(/\\/g, "/");
-      const replaced = fullMatch.replace(url, localUrl);
-      updated = updated.replace(fullMatch, replaced);
+      const relativePath = path
+        .join("assets", "images", slug, filename)
+        .replace(/\\/g, "/");
+      localImages.push(relativePath);
+
+      const escapedUrl = url.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&");
+      const regex = new RegExp(escapedUrl, "g");
+      updated = updated.replace(regex, relativePath);
 
       counter += 1;
     } catch (error) {
@@ -67,5 +81,5 @@ export async function downloadAndReplaceImages(markdown, slug) {
     }
   }
 
-  return updated;
+  return { processedMarkdown: updated, localImages };
 }

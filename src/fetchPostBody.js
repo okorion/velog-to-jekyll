@@ -1,44 +1,33 @@
-import fetch from "node-fetch";
-import { GRAPHQL_ENDPOINT, VELOG_USERNAME } from "./config.js";
+import { gqlRequest } from "./graphqlClient.js";
+import { VELOG_USERNAME } from "./config.js";
+import { READ_POST } from "./queries.js";
 
-// Fetch the full body for a single post using url_slug.
-const POST_QUERY = `
-  query Post($username: String!, $url_slug: String!) {
-    post(username: $username, url_slug: $url_slug) {
-      title
-      body
-      tags
-      released_at
-      updated_at
-    }
-  }
-`;
-
-export async function fetchPostBody(urlSlug) {
-  const response = await fetch(GRAPHQL_ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      query: POST_QUERY,
-      variables: { username: VELOG_USERNAME, url_slug: urlSlug },
-    }),
+export async function fetchPostBody(url_slug) {
+  const res = await gqlRequest({
+    operationName: "ReadPost",
+    query: READ_POST,
+    variables: {
+      username: VELOG_USERNAME,
+      url_slug,
+    },
   });
 
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(
-      `Failed to fetch post body for ${urlSlug}: ${response.status} ${text}`
-    );
-  }
+  const p = res?.post;
+  if (!p) return null;
 
-  const { data, errors } = await response.json();
-  if (errors && errors.length) {
-    throw new Error(`GraphQL errors for ${urlSlug}: ${JSON.stringify(errors)}`);
-  }
-
-  if (!data?.post) {
-    throw new Error(`Post not found for slug: ${urlSlug}`);
-  }
-
-  return data.post;
+  return {
+    id: p.id,
+    title: p.title,
+    body: p.body,
+    is_markdown: p.is_markdown,
+    released_at: p.released_at,
+    updated_at: p.updated_at,
+    tags: p.tags,
+    short_description: p.short_description,
+    thumbnail: p.thumbnail,
+    url_slug: p.url_slug,
+    is_private: p.is_private,
+    is_temp: p.is_temp,
+    series: p.series,
+  };
 }

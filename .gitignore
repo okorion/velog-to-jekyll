@@ -23,4 +23,5 @@ dist/
 
 # Generated outputs (keep if you want to commit converted content)
 _posts/*.md
-assets/images/velog/*
+# All downloaded post images (organized per slug)
+assets/images/*
